@@ -1,0 +1,27 @@
+# Build do Maven
+/target/
+.mvn/wrapper/maven-wrapper.jar
+
+# Logs
+*.log
+logs/
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.project
+.classpath
+.settings/
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Segredos e dados locais: nunca vão para o git
+.env
+# Arquivos de log recebidos dos clientes (armazenamento local de desenvolvimento)
+/storage/
+/data/
