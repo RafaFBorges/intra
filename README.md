@@ -3,7 +3,7 @@
 Coletor de logs do minhasContas. É um serviço Java separado da API principal (`minhasContas-db`): recebe pedidos de logs
 feitos por Admin ou Suporte e guarda os arquivos de log que o navegador do usuário envia em resposta.
 
-> Estado: esqueleto. O código entra nos próximos commits.
+> Estado: em construção. Já valida o token de Admin/Suporte (JWKS da API) e lista pedidos (`GET /requests`). Falta registrar pedido, receber arquivos e guardá-los.
 
 ## Como funciona
 
@@ -23,6 +23,24 @@ Período válido sem arquivos conclui o pedido com 0 arquivos; período inválid
 
 Java 17, Spring Boot 3.5, PostgreSQL 15 (pedidos e auditoria), armazenamento de arquivos atrás de uma interface (pasta local
 no desenvolvimento).
+
+## Variáveis de ambiente
+
+| Variável | Obrigatória | Para quê |
+| --- | --- | --- |
+| `DATASOURCE_URL`, `DATASOURCE_USERNAME`, `DATASOURCE_PASSWORD` | sim | Postgres do `intra` (pedidos e auditoria) |
+| `API_URL` | sim | Endereço da API principal; de lá vem a chave pública (`/.well-known/jwks.json`). https, ou http só para localhost |
+| `PORT` | não | Porta (padrão 8081) |
+| `SHOW_SQL` | não | `true` mostra o SQL no log (só local) |
+
+## Rotas
+
+- `GET /requests`: lista os 100 pedidos mais recentes (todos, não só os do chamador). Exige `Authorization: Bearer <token da API>` de Admin ou Suporte
+  (assinado com RS256, emissor `minhascontas-db`, audiência `minhascontas-api`). Qualquer outra rota ou método é negado.
+
+## Testes
+
+`mvn test` precisa do Docker (Postgres via Testcontainers); a API é simulada por um servidor que serve o JWKS.
 
 ## Projetos relacionados
 
