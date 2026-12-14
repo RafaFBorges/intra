@@ -2,7 +2,7 @@ package com.intra.controller;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -78,8 +78,9 @@ class LogRequestsTests extends IntraTestBase {
   void otherRoutesAndMethodsAreClosed() throws Exception {
     String admin = bearer(Token.valid());
 
-    mvc.perform(post("/requests").header("Authorization", admin)).andExpect(status().isForbidden());
+    mvc.perform(put("/requests").header("Authorization", admin)).andExpect(status().isForbidden());
     mvc.perform(delete("/requests").header("Authorization", admin)).andExpect(status().isForbidden());
+    mvc.perform(get("/requests/" + UUID.randomUUID()).header("Authorization", admin)).andExpect(status().isForbidden());
     mvc.perform(get("/anything").header("Authorization", admin)).andExpect(status().isForbidden());
   }
 }

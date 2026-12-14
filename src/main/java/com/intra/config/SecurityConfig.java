@@ -52,6 +52,7 @@ public class SecurityConfig {
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(HttpMethod.GET, "/requests").hasRole(Role.SUPPORT.name())
+            .requestMatchers(HttpMethod.POST, "/requests").hasRole(Role.SUPPORT.name())
             .anyRequest().denyAll())
         .oauth2ResourceServer(oauth -> oauth
             .jwt(j -> j.jwtAuthenticationConverter(SecurityConfig.converter())))

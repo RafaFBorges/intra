@@ -9,6 +9,8 @@ import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -32,6 +34,18 @@ import com.sun.net.httpserver.HttpServer;
 public abstract class IntraTestBase {
 
   public static final String KID = "test-key";
+  public static final String SERVICE_KEY = "test-service-key-0123456789-abcdefghij-klmnop";
+
+  // O que a API falsa recebeu nas rotas /internal
+  public record ApiCall(String path, String serviceKey, String body) {
+    public boolean isComplete() {
+      return path.endsWith("/complete");
+    }
+  }
+
+  private static final List<ApiCall> API_CALLS = new CopyOnWriteArrayList<>();
+  private static final AtomicInteger REGISTER_CALLS = new AtomicInteger();
+  private static volatile int[] registerStatuses = { 201 };
 
   private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
   private static final RSAKey KEY = generateKey(KID);
@@ -47,6 +61,31 @@ public abstract class IntraTestBase {
     registry.add("spring.datasource.username", POSTGRES::getUsername);
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("intra.api-url", () -> "http://localhost:" + API.getAddress().getPort());
+    registry.add("intra.service-key", () -> SERVICE_KEY);
+  }
+
+  // Zera o que a API falsa recebeu e volta a responder 201 ao registro
+  public static void resetFakeApi() {
+    API_CALLS.clear();
+    REGISTER_CALLS.set(0);
+    registerStatuses = new int[] { 201 };
+  }
+
+  // Status que a API falsa dá ao registro, na ordem das chamadas (a última resposta se repete)
+  public static void fakeApiRegisterStatuses(int... statuses) {
+    registerStatuses = statuses;
+  }
+
+  public static List<ApiCall> fakeApiCalls() {
+    return List.copyOf(API_CALLS);
+  }
+
+  public static List<ApiCall> fakeApiRegistrations() {
+    return fakeApiCalls().stream().filter(c -> !c.isComplete()).toList();
+  }
+
+  public static List<ApiCall> fakeApiCompletions() {
+    return fakeApiCalls().stream().filter(ApiCall::isComplete).toList();
   }
 
   public static RSAKey generateKey(String kid) {
@@ -69,6 +108,19 @@ public abstract class IntraTestBase {
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(200, jwks.length);
         exchange.getResponseBody().write(jwks);
+        exchange.close();
+      });
+      server.createContext("/internal/log-requests", exchange -> {
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String path = exchange.getRequestURI().getPath();
+        API_CALLS.add(new ApiCall(path, exchange.getRequestHeaders().getFirst("X-Service-Key"), body));
+
+        int status = 204;
+        if (!path.endsWith("/complete")) {
+          int[] statuses = registerStatuses;
+          status = statuses[Math.min(REGISTER_CALLS.getAndIncrement(), statuses.length - 1)];
+        }
+        exchange.sendResponseHeaders(status, -1);
         exchange.close();
       });
       server.start();
