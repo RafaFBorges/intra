@@ -25,6 +25,18 @@ public class ApiClient {
     FAILED
   }
 
+  // Resultado do aviso de conclusão. A diferença importa para quem repete: com a API fora do ar, tentar os outros pedidos só gasta
+  // timeouts; com a API respondendo que recusa ESTE pedido, os outros podem seguir
+  public enum Completion {
+    DONE,
+    // A API respondeu com um 4xx sobre ESTE pedido (400, 409, 410, 413, 422...): repetir logo não adianta
+    REFUSED,
+    // Erro 5xx: pode ser a API instável (todos os pedidos) ou um defeito num pedido só; quem repete conta as falhas por pedido
+    SERVER_ERROR,
+    // Sem resposta, ou um problema que atinge todos os pedidos (401/403 chave errada, 404/405 rota ausente, 408, 429): tentar os outros não ajuda
+    UNAVAILABLE
+  }
+
   static final String HEADER = "X-Service-Key";
   static final int MIN_KEY_BYTES = 32;
   // Repetir é seguro: a API trata o mesmo requestId com os mesmos dados como o mesmo pedido (200 em vez de 201)
@@ -82,11 +94,31 @@ public class ApiClient {
     return Outcome.FAILED;
   }
 
-  // Encerra o pedido na API (idempotente, 204 até para id desconhecido). Melhor esforço: quem chama já está tratando uma falha
-  public void complete(UUID requestId) {
+  // Encerra o pedido na API (idempotente, 204 até para id desconhecido). Quem precisa que o aviso chegue guarda o resultado
+  // (api_notified_at) e o CompletionNotifier repete até dar certo
+  public Completion complete(UUID requestId) {
     int status = post("/internal/log-requests/" + requestId + "/complete", null);
-    if (status != 204)
+    // Qualquer 2xx confirma (um 200 ou 202 de uma versão futura da API, ou de um proxy, não pode parar a rodada)
+    if (status >= 200 && status < 300)
+      return Completion.DONE;
+
+    if (status == 401 || status == 403)
+      log.error("API rejected the service key closing request {} (status {}): check INTRA_SERVICE_KEY", requestId, status);
+    else
       log.warn("API did not close request {} (status {})", requestId, status);
+
+    if (refusesThisRequest(status))
+      return Completion.REFUSED;
+
+    return status >= 500 ? Completion.SERVER_ERROR : Completion.UNAVAILABLE;
+  }
+
+  // Todo 4xx é sobre ESTE pedido, menos 401/403 (chave errada ou girada), 404/405 (rota que a API ainda não tem, URL errada ou proxy: o
+  // /complete devolve 204 até para pedido desconhecido, então um 404 nunca é sobre o pedido), 408 e 429. Esses são do conjunto: a API
+  // precisa se recuperar ou a configuração ser corrigida, e todos os pedidos têm que retomar logo depois, não esperar um backoff de horas
+  static boolean refusesThisRequest(int status) {
+    return status >= 400 && status < 500 && status != 401 && status != 403 && status != 404 && status != 405 && status != 408
+        && status != 429;
   }
 
   // Devolve o status HTTP, ou -1 se não houve resposta

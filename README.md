@@ -3,7 +3,7 @@
 Coletor de logs do minhasContas. É um serviço Java separado da API principal (`minhasContas-db`): recebe pedidos de logs
 feitos por Admin ou Suporte e guarda os arquivos de log que o navegador do usuário envia em resposta.
 
-> Estado: em construção. Já valida o token de Admin/Suporte (JWKS da API), registra pedidos (`POST /requests`) e os lista (`GET /requests`). Falta receber os arquivos e guardá-los.
+> Estado: em construção. Valida o token de Admin/Suporte (JWKS da API), registra pedidos (`POST /requests`), os lista (`GET /requests`) e recebe os arquivos do cliente (`POST /requests/{id}/files`). Falta a leitura/download dos arquivos pelo Admin.
 
 ## Como funciona
 
@@ -32,6 +32,10 @@ no desenvolvimento).
 | `API_URL` | sim | Endereço da API principal; de lá vem a chave pública (`/.well-known/jwks.json`). https, ou http só para localhost |
 | `INTRA_SERVICE_KEY` | sim | Chave de serviço, igual à `INTRA_SERVICE_KEY` da API (mínimo 32 bytes; `openssl rand -base64 48`). Vai no cabeçalho `X-Service-Key` das chamadas `/internal` |
 | `REQUEST_DAYS` | não | Quanto um pedido espera os logs do cliente, de 1 a 30 dias (padrão 30; a API recusa mais de 30) |
+| `STORAGE_DIR` | não | Pasta onde os arquivos recebidos ficam (padrão `./storage`). Em hospedagem de disco efêmero eles somem no deploy: use disco persistente |
+| `MAX_ORPHANS_PER_RUN` | não | Teto de arquivos sem registro que a limpeza apaga numa rodada (padrão 1000). Acima disso, ou com o banco sem nenhum arquivo, ela não apaga nada e registra um erro (banco restaurado de backup antigo) |
+| `RETENTION_DAYS` | não | Dias que os arquivos ficam guardados depois da conclusão do pedido, de 1 a 90 (padrão 7) |
+| `CORS_ALLOWED_ORIGINS` | não | Origens do Web que podem enviar arquivos (ex.: `https://app.exemplo.com`, várias separadas por vírgula). Em branco, nenhuma; `*` é recusado |
 | `PORT` | não | Porta (padrão 8081) |
 | `SHOW_SQL` | não | `true` mostra o SQL no log (só local) |
 
@@ -42,8 +46,23 @@ no desenvolvimento).
   Grava o pedido, o registra na API (`POST /internal/log-requests`, com uma nova tentativa se a API não responder ou der 5xx) e anota a auditoria.
   Respostas: `201` com o pedido; `404` se a API não conhece o usuário; `502` se a API não registrou (o pedido é descartado aqui e encerrado lá).
   Quem pede vem do `sub` do token, nunca do corpo.
+- `POST /requests/{id}/files` (o navegador do usuário, com `Authorization: Bearer <ticket>` que a API deu a ele): `multipart/form-data`, campo `files`
+  repetido, um arquivo `AAAA-MM-DD.log` por dia (até 5 MB cada, no máximo 31, até 160 MB no total). O ticket tem audiência `intra-upload`, precisa trazer `exp` (no máximo 1 hora à frente, o teto da API) e ser
+  deste pedido (`request_id`) e deste usuário (`sub`). A data do arquivo tem que estar no período do pedido, com 1 dia de folga (o cliente usa a data local).
+  O envio é tudo ou nada: um arquivo recusado recusa o envio todo. O campo `files` é obrigatório (sem ele, ou com outro nome, `400` e o pedido continua pendente). Arquivo vazio é aceito mas não é gravado (nem conta em `fileCount`): quem não tem log nenhum envia o arquivo do dia vazio e o pedido conclui com 0 arquivos.
+  Cada envio grava sob uma chave própria (`<pedido>/<envio>/<arquivo>`), então dois envios ao mesmo tempo não se atropelam: o que perde apaga só o que gravou. Um pedido recebe uma única resposta.
+  Respostas: `201` com o pedido concluído; `400` arquivo inválido; `401` ticket inválido; `403` ticket de outro pedido ou usuário; `404` pedido desconhecido;
+  `409` já respondido (não chama a API: quem repete o aviso perdido é a tarefa abaixo); `410` vencido; `413` arquivo grande demais.
+  O envio não chama a API: o pedido concluído fica com `api_notified_at` nulo e uma tarefa (a cada minuto) avisa a API (`POST /internal/log-requests/{id}/complete`) e repete até ela confirmar. Por isso a API pode continuar listando o pedido como pendente por até cerca de 1 minuto: o cliente trata `409` (já respondido) como "enviado". Regras da tarefa: sem resposta ou problema do conjunto (401/403 chave de serviço errada, 404/405 rota ausente, 408, 429) a rodada para na primeira chamada e nada é adiado; um 4xx sobre o pedido (400, 409, 410, 413, 422...) adia só ele (5 min, 10, 20... até 6 h); um 5xx faz a rodada sondar mais alguns pedidos, mas ela para depois de 3 5xx seguidos (um 204 ou um 4xx zera a contagem): os que deram 5xx antes de a API atender outro pedido são adiados na hora (o defeito é deles); os da sequência em que a rodada parou só contam uma falha (coluna `api_notify_failures`, separada da espera) e são pausados por 5 minutos na 5ª seguida, sem subir o contador de adiamentos (`api_notify_attempts`), então nem uma queda curta nem uma longa da API empurra os pedidos mais antigos para esperas de horas; a espera crescente é só dos adiamentos em que a API atendeu outro pedido. Qualquer 2xx conta como confirmação. CORS só nesta rota, só para `CORS_ALLOWED_ORIGINS`.
 - `GET /requests`: lista os 100 pedidos mais recentes (todos, não só os do chamador). Exige `Authorization: Bearer <token da API>` de Admin ou Suporte
   (assinado com RS256, emissor `minhascontas-db`, audiência `minhascontas-api`). Qualquer outra rota ou método é negado.
+
+**Ticket vencido em upload grande:** o servidor responde 401 sem ler o corpo e fecha a conexão (o Tomcat só descarta até 2 MB). O navegador pode mostrar isso como falha de rede em vez de 401; o cliente deve tratar falha de rede como "tentar de novo com um ticket novo".
+
+## Retenção
+
+Uma limpeza roda a cada hora: apaga os arquivos de pedidos concluídos há mais de `RETENTION_DAYS` (o registro do pedido fica) e os pedidos que ninguém
+atendeu, dois dias depois de vencidos (um dia de espera, igual ao da API, mais o prazo de órfão, para um arquivo gravado logo depois do vencimento não ficar sem dono; e só se a varredura de órfãos terminou limpa, para os arquivos que um pedido deixou não ficarem sem dono), além dos arquivos temporários de gravações interrompidas (mais de 1 dia) e dos arquivos gravados sem linha no banco há mais de 1 dia (órfãos: o processo caiu antes de concluir; se forem mais que `MAX_ORPHANS_PER_RUN` (mínimo 1; só contam os órfãos de pedido que existe no banco), ou se o banco nunca recebeu um arquivo (nenhuma linha em `request_files` e nenhum pedido concluído com arquivos), nada é apagado e sai um erro no log, pois isso indica banco restaurado e não uma queda; só entra na conta o que tem o formato `<pedido>/<envio>/AAAA-MM-DD.log`, então uma `STORAGE_DIR` compartilhada com outros arquivos não é tocada; um órfão cujo pedido nem existe no banco (banco restaurado de um backup mais velho) nunca é apagado, só avisado no log, e não conta no limite; a varredura passa por todos os arquivos antigos, em lotes, e confere no banco uma consulta por lote). Um arquivo que não consegue ser apagado fica para a próxima rodada e não trava os outros.
 
 ## Testes
 

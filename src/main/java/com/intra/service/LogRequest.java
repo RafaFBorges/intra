@@ -52,6 +52,18 @@ public class LogRequest {
   @Column(name = "completed_at")
   private Instant completedAt;
 
+  @Column(name = "api_notified_at")
+  private Instant apiNotifiedAt;
+
+  @Column(name = "api_notify_attempts", nullable = false)
+  private int apiNotifyAttempts;
+
+  @Column(name = "api_notify_after")
+  private Instant apiNotifyAfter;
+
+  @Column(name = "api_notify_failures", nullable = false)
+  private int apiNotifyFailures;
+
   protected LogRequest() {
   }
 
@@ -105,5 +117,21 @@ public class LogRequest {
 
   public Instant getCompletedAt() {
     return completedAt;
+  }
+
+  public Instant getApiNotifiedAt() {
+    return apiNotifiedAt;
+  }
+
+  public int getApiNotifyAttempts() {
+    return apiNotifyAttempts;
+  }
+
+  public int getApiNotifyFailures() {
+    return apiNotifyFailures;
+  }
+
+  public Instant getApiNotifyAfter() {
+    return apiNotifyAfter;
   }
 }

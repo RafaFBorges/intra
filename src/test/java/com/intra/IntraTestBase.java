@@ -3,6 +3,8 @@ package com.intra;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
@@ -34,6 +36,7 @@ import com.sun.net.httpserver.HttpServer;
 public abstract class IntraTestBase {
 
   public static final String KID = "test-key";
+  public static final String WEB_ORIGIN = "http://localhost:3000";
   public static final String SERVICE_KEY = "test-service-key-0123456789-abcdefghij-klmnop";
 
   // O que a API falsa recebeu nas rotas /internal
@@ -46,6 +49,11 @@ public abstract class IntraTestBase {
   private static final List<ApiCall> API_CALLS = new CopyOnWriteArrayList<>();
   private static final AtomicInteger REGISTER_CALLS = new AtomicInteger();
   private static volatile int[] registerStatuses = { 201 };
+  private static volatile int completeStatus = 204;
+  private static final java.util.Map<String, Integer> COMPLETE_STATUS_BY_ID = new java.util.concurrent.ConcurrentHashMap<>();
+
+  // Onde os testes gravam os arquivos recebidos (uma pasta temporária por execução)
+  public static final Path STORAGE = createStorage();
 
   private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
   private static final RSAKey KEY = generateKey(KID);
@@ -62,6 +70,19 @@ public abstract class IntraTestBase {
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("intra.api-url", () -> "http://localhost:" + API.getAddress().getPort());
     registry.add("intra.service-key", () -> SERVICE_KEY);
+    registry.add("intra.storage-dir", STORAGE::toString);
+    registry.add("cors.allowed-origins", () -> WEB_ORIGIN);
+  }
+
+  private static Path createStorage() {
+    try {
+      Path dir = Files.createTempDirectory("intra-test-storage");
+      dir.toFile().deleteOnExit();
+
+      return dir;
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   // Zera o que a API falsa recebeu e volta a responder 201 ao registro
@@ -69,6 +90,18 @@ public abstract class IntraTestBase {
     API_CALLS.clear();
     REGISTER_CALLS.set(0);
     registerStatuses = new int[] { 201 };
+    completeStatus = 204;
+    COMPLETE_STATUS_BY_ID.clear();
+  }
+
+  // Status que a API falsa dá ao aviso de conclusão (204 quando funciona)
+  // Status do aviso de conclusão de um pedido só (os outros seguem o status geral)
+  public static void fakeApiCompleteStatusFor(UUID requestId, int status) {
+    COMPLETE_STATUS_BY_ID.put(requestId.toString(), status);
+  }
+
+  public static void fakeApiCompleteStatus(int status) {
+    completeStatus = status;
   }
 
   // Status que a API falsa dá ao registro, na ordem das chamadas (a última resposta se repete)
@@ -115,8 +148,11 @@ public abstract class IntraTestBase {
         String path = exchange.getRequestURI().getPath();
         API_CALLS.add(new ApiCall(path, exchange.getRequestHeaders().getFirst("X-Service-Key"), body));
 
-        int status = 204;
-        if (!path.endsWith("/complete")) {
+        int status = completeStatus;
+        if (path.endsWith("/complete")) {
+          String id = path.substring(path.lastIndexOf('/', path.length() - "/complete".length() - 1) + 1, path.length() - "/complete".length());
+          status = COMPLETE_STATUS_BY_ID.getOrDefault(id, status);
+        } else {
           int[] statuses = registerStatuses;
           status = statuses[Math.min(REGISTER_CALLS.getAndIncrement(), statuses.length - 1)];
         }
@@ -139,9 +175,29 @@ public abstract class IntraTestBase {
     private String role = "ADMIN";
     private Instant expiresAt = Instant.now().plusSeconds(600);
     private RSAKey signer = KEY;
+    private String requestId;
+    private Instant issuedAt;
+    private boolean withoutExpiry;
+    private boolean withoutIssuedAt;
 
     public static Token valid() {
       return new Token();
+    }
+
+    // O ticket de envio que a API dá ao cliente: audiência intra-upload, o usuário no sub, o pedido no request_id e nenhum papel
+    public static Token ticket(long userId, UUID requestId) {
+      Token token = new Token();
+      token.audience = List.of("intra-upload");
+      token.subject = String.valueOf(userId);
+      token.role = null;
+      token.requestId = requestId == null ? null : requestId.toString();
+
+      return token;
+    }
+
+    public Token requestId(String requestId) {
+      this.requestId = requestId;
+      return this;
     }
 
     public Token role(String role) {
@@ -169,6 +225,21 @@ public abstract class IntraTestBase {
       return this;
     }
 
+    public Token issuedAt(Instant issuedAt) {
+      this.issuedAt = issuedAt;
+      return this;
+    }
+
+    public Token withoutExpiry() {
+      this.withoutExpiry = true;
+      return this;
+    }
+
+    public Token withoutIssuedAt() {
+      this.withoutIssuedAt = true;
+      return this;
+    }
+
     public Token signedBy(RSAKey signer) {
       this.signer = signer;
       return this;
@@ -180,11 +251,17 @@ public abstract class IntraTestBase {
           .audience(audience)
           .subject(subject)
           .jwtID(UUID.randomUUID().toString())
-          .issueTime(java.util.Date.from(expiresAt.minusSeconds(900)))
-          .expirationTime(java.util.Date.from(expiresAt))
           .claim("username", "someone");
+      if (!withoutIssuedAt)
+        claims.issueTime(java.util.Date.from(issuedAt != null ? issuedAt : expiresAt.minusSeconds(900)));
+      if (!withoutExpiry)
+        claims.expirationTime(java.util.Date.from(expiresAt));
       if (role != null)
         claims.claim("role", role);
+      else
+        claims.claim("username", null);
+      if (requestId != null)
+        claims.claim("request_id", requestId);
 
       return claims.build();
     }

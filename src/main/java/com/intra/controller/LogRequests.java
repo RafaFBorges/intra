@@ -1,21 +1,29 @@
 package com.intra.controller;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import com.intra.config.SecurityConfig;
 import com.intra.dto.LogRequestCreateDTO;
 import com.intra.dto.LogRequestResponseDTO;
 import com.intra.persistence.LogRequestPersistence;
+import com.intra.service.IncomingFile;
 import com.intra.service.LogRequestService;
+import com.intra.service.UploadService;
 
 @RestController
 @RequestMapping("/requests")
@@ -23,10 +31,30 @@ public class LogRequests {
 
   private final LogRequestPersistence requests;
   private final LogRequestService service;
+  private final UploadService uploads;
 
-  public LogRequests(LogRequestPersistence requests, LogRequestService service) {
+  public LogRequests(LogRequestPersistence requests, LogRequestService service, UploadService uploads) {
     this.requests = requests;
     this.service = service;
+    this.uploads = uploads;
+  }
+
+  // O navegador do usuário envia os arquivos de log (campo "files", um AAAA-MM-DD.log por dia) com o ticket que a API deu a ele.
+  // O campo "files" é obrigatório: um cliente que erra o nome do campo recebe 400 e pode corrigir, em vez de concluir o pedido com 0 arquivos
+  // (depois disso qualquer nova tentativa daria 409). Quem não tem log nenhum envia o arquivo do dia vazio (é aceito e não é gravado).
+  // Um pedido recebe uma única resposta
+  @PostMapping(path = "/{id}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<LogRequestResponseDTO> upload(@PathVariable UUID id,
+      @RequestParam(name = "files") List<MultipartFile> files, JwtAuthenticationToken auth) {
+    var token = auth.getToken();
+    var incoming = files.stream()
+        .map(f -> new IncomingFile(f.getOriginalFilename(), f.getSize(), f::getInputStream))
+        .toList();
+
+    var request = uploads.receive(id, UUID.fromString(token.getClaimAsString(SecurityConfig.CLAIM_REQUEST_ID)),
+        Long.parseLong(token.getSubject()), incoming);
+
+    return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(LogRequestResponseDTO.of(request));
   }
 
   // Admin e Suporte pedem os logs de um usuário num período. Quem pede vem do token (sub), nunca do corpo
