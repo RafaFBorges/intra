@@ -18,7 +18,8 @@ import jakarta.persistence.Table;
 public class AuditEntry {
 
   public enum Action {
-    REQUEST_CREATED
+    REQUEST_CREATED,
+    FILES_RECEIVED
   }
 
   @Id
