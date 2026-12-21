@@ -13,6 +13,9 @@ public interface FileStorage {
   // Grava ou substitui. Ou o arquivo inteiro fica gravado ou nenhum
   void put(String key, InputStream data) throws IOException;
 
+  // Abre o conteúdo para leitura (quem chama fecha). Arquivo que não existe é NoSuchFileException
+  InputStream open(String key) throws IOException;
+
   // Apaga se existir; apagar o que já não existe não é erro
   void delete(String key) throws IOException;
 

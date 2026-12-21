@@ -86,6 +86,8 @@ public class SecurityConfig {
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(TICKET_ROUTES).hasAuthority(AUTHORITY_UPLOAD)
             .requestMatchers(HttpMethod.GET, "/requests").hasRole(Role.SUPPORT.name())
+            // Ler e baixar o que o usuário enviou (Admin e Suporte). O POST dessas rotas é do ticket e já foi tratado acima
+            .requestMatchers(HttpMethod.GET, "/requests/*/files", "/requests/*/files/*", "/requests/*/download").hasRole(Role.SUPPORT.name())
             .requestMatchers(HttpMethod.POST, "/requests").hasRole(Role.SUPPORT.name())
             .anyRequest().denyAll())
         .oauth2ResourceServer(oauth -> oauth.authenticationManagerResolver(resolver))

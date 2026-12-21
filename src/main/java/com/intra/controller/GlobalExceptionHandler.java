@@ -1,5 +1,7 @@
 package com.intra.controller;
 
+import java.io.UncheckedIOException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -55,6 +57,15 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(MaxUploadSizeExceededException.class)
   public ResponseEntity<ErrorResponseDTO> tooLarge() {
     return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(new ErrorResponseDTO("arquivo grande demais"));
+  }
+
+  // Erro de disco ao ler um arquivo (permissão, I/O): 500 no formato das outras respostas e sem detalhe para quem chamou. Só este tipo: um
+  // handler para qualquer exceção esconderia os 405/415 e os outros status que o Spring já escolhe
+  @ExceptionHandler(UncheckedIOException.class)
+  public ResponseEntity<ErrorResponseDTO> storageFailure(UncheckedIOException e) {
+    log.error("Storage failure: {}", e.getMessage(), e);
+
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new ErrorResponseDTO("erro interno"));
   }
 
   // Ticket de outro pedido ou usuário (403), pedido desconhecido (404), já respondido (409) ou vencido (410)
