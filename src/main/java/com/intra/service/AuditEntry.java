@@ -19,7 +19,8 @@ public class AuditEntry {
 
   public enum Action {
     REQUEST_CREATED,
-    FILES_RECEIVED
+    FILES_RECEIVED,
+    NO_LOGS
   }
 
   @Id

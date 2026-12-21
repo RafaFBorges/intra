@@ -40,9 +40,9 @@ public class LogRequests {
   }
 
   // O navegador do usuário envia os arquivos de log (campo "files", um AAAA-MM-DD.log por dia) com o ticket que a API deu a ele.
-  // O campo "files" é obrigatório: um cliente que erra o nome do campo recebe 400 e pode corrigir, em vez de concluir o pedido com 0 arquivos
-  // (depois disso qualquer nova tentativa daria 409). Quem não tem log nenhum envia o arquivo do dia vazio (é aceito e não é gravado).
-  // Um pedido recebe uma única resposta
+  // O campo "files" é obrigatório: um cliente que erra o nome do campo recebe 400 e pode corrigir, em vez de concluir o pedido com
+  // 0 arquivos (depois disso qualquer nova tentativa daria 409). Pelo menos um arquivo tem que ter conteúdo (400 se todos forem
+  // vazios); quem não tem log nenhum usa POST /{id}/no-logs. Um pedido recebe uma única resposta
   @PostMapping(path = "/{id}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ResponseEntity<LogRequestResponseDTO> upload(@PathVariable UUID id,
       @RequestParam(name = "files") List<MultipartFile> files, JwtAuthenticationToken auth) {
@@ -53,6 +53,17 @@ public class LogRequests {
 
     var request = uploads.receive(id, UUID.fromString(token.getClaimAsString(SecurityConfig.CLAIM_REQUEST_ID)),
         Long.parseLong(token.getSubject()), incoming);
+
+    return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(LogRequestResponseDTO.of(request));
+  }
+
+  // "Li os logs e não há nenhum no período": conclui o pedido com 0 arquivos. Não é um envio de arquivo vazio: um cliente que falhou
+  // ao ler não deve chamar esta rota (o pedido concluído não aceita mais resposta)
+  @PostMapping("/{id}/no-logs")
+  public ResponseEntity<LogRequestResponseDTO> noLogs(@PathVariable UUID id, JwtAuthenticationToken auth) {
+    var token = auth.getToken();
+    var request = uploads.receiveNoLogs(id, UUID.fromString(token.getClaimAsString(SecurityConfig.CLAIM_REQUEST_ID)),
+        Long.parseLong(token.getSubject()));
 
     return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(LogRequestResponseDTO.of(request));
   }

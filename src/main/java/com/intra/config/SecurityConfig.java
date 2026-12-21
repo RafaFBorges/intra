@@ -41,6 +41,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import com.intra.service.ApiUrl;
@@ -63,8 +64,11 @@ public class SecurityConfig {
   // Teto do intra.ticket-minutes da API
   static final Duration MAX_TICKET_LIFETIME = Duration.ofMinutes(60);
 
-  // A rota de envio de arquivos tem token próprio (o ticket, audiência intra-upload); as demais, o token do Admin ou Suporte
-  private static final RequestMatcher UPLOAD = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.UPLOAD_PATH);
+  // As rotas de resposta do usuário (envio de arquivos e "sem logs") têm token próprio (o ticket, audiência intra-upload); as demais, o
+  // token do Admin ou Suporte
+  private static final RequestMatcher TICKET_ROUTES = new OrRequestMatcher(
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.UPLOAD_PATH),
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.NO_LOGS_PATH));
 
   @Bean
   public SecurityFilterChain filterChain(HttpSecurity http, @Qualifier("adminJwtDecoder") JwtDecoder adminDecoder,
@@ -72,7 +76,7 @@ public class SecurityConfig {
     // Cada rota só aceita o seu tipo de token: o ticket de um cliente não abre as rotas do admin e o token do admin não abre o envio
     AuthenticationManager admin = manager(adminDecoder, adminConverter());
     AuthenticationManager ticket = manager(ticketDecoder, ticketConverter());
-    AuthenticationManagerResolver<HttpServletRequest> resolver = request -> UPLOAD.matches(request) ? ticket : admin;
+    AuthenticationManagerResolver<HttpServletRequest> resolver = request -> TICKET_ROUTES.matches(request) ? ticket : admin;
 
     http
         // Só token no cabeçalho Authorization, nada de cookie nem sessão: não há o que um CSRF possa aproveitar
@@ -80,7 +84,7 @@ public class SecurityConfig {
         .cors(Customizer.withDefaults())
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
-            .requestMatchers(UPLOAD).hasAuthority(AUTHORITY_UPLOAD)
+            .requestMatchers(TICKET_ROUTES).hasAuthority(AUTHORITY_UPLOAD)
             .requestMatchers(HttpMethod.GET, "/requests").hasRole(Role.SUPPORT.name())
             .requestMatchers(HttpMethod.POST, "/requests").hasRole(Role.SUPPORT.name())
             .anyRequest().denyAll())

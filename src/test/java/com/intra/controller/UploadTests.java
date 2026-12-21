@@ -161,16 +161,12 @@ class UploadTests extends IntraTestBase {
   }
 
   @Test
-  void aValidPeriodWithOnlyAnEmptyFileConcludesWithZeroFiles() throws Exception {
-    // Quem não tem log nenhum envia o arquivo do dia vazio: conclui com 0 arquivos
-    upload(file(day(2), ""))
-        .andExpect(status().isCreated())
-        .andExpect(jsonPath("$.status").value("COMPLETED"))
-        .andExpect(jsonPath("$.fileCount").value(0));
+  void anUploadWithOnlyEmptyFilesIsRefusedAndTheRequestStaysPending() throws Exception {
+    // Um cliente que falhou ao ler os logs e manda arquivos vazios não pode fechar o pedido: ele continua aceitando os logs de verdade
+    expectRefusedAndNothingKept(upload(file(day(2), "")), 400);
+    expectRefusedAndNothingKept(upload(file(day(2), ""), file(day(1), "")), 400);
 
-    assertEquals(0, files.count());
-    assertEquals(1, notifier.notifyPending());
-    assertEquals(1, fakeApiCompletions().size());
+    upload(file(day(2), "x")).andExpect(status().isCreated()).andExpect(jsonPath("$.fileCount").value(1));
   }
 
   @Test

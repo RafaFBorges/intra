@@ -60,13 +60,39 @@ public class UploadService {
 
   // O ticket já foi validado (assinatura, validade, audiência): aqui se confere que ele é deste pedido e deste usuário.
   // Os arquivos são gravados antes de o pedido ser concluído, e a conclusão é uma atualização condicional: de dois envios ao mesmo
-  // tempo só um conclui, o outro apaga o que gravou. Não há @Transactional de propósito: a gravação em disco não pode segurar o banco
+  // tempo só um conclui, o outro apaga o que gravou. Não há @Transactional de propósito: a gravação em disco não pode segurar o
+  // banco. Pelo menos um arquivo tem que ter conteúdo: quem não tem logs usa receiveNoLogs, uma resposta explícita (um envio só de
+  // arquivos vazios seria um erro de leitura do cliente tratado como "sem logs", e o pedido concluído nunca mais aceitaria os logs de
+  // verdade)
   public LogRequest receive(UUID routeRequestId, UUID ticketRequestId, long ticketUserId, List<IncomingFile> incoming) {
+    Instant now = clock.instant();
+    LogRequest request = openRequest(routeRequestId, ticketRequestId, ticketUserId, now);
+
+    validate(request, incoming);
+
+    // Um arquivo vazio no meio dos outros é aceito (um dia sem log não pode derrubar o envio dos outros) e não é gravado
+    List<IncomingFile> withContent = incoming.stream().filter(f -> f.size() > 0).toList();
+    if (withContent.isEmpty())
+      throw new InvalidRequestException("No file has content; answer with no-logs if there are no logs");
+
+    List<RequestFile> stored = store(request, withContent, now.truncatedTo(ChronoUnit.MILLIS));
+
+    return conclude(request, stored, AuditEntry.Action.FILES_RECEIVED);
+  }
+
+  // "Li os logs e não há nenhum no período": conclui o pedido com 0 arquivos. Mesmas regras de ticket, vencimento e corrida do envio
+  public LogRequest receiveNoLogs(UUID routeRequestId, UUID ticketRequestId, long ticketUserId) {
+    LogRequest request = openRequest(routeRequestId, ticketRequestId, ticketUserId, clock.instant());
+
+    return conclude(request, List.of(), AuditEntry.Action.NO_LOGS);
+  }
+
+  // O pedido que o ticket autoriza a responder agora: do ticket, do usuário certo, ainda sem resposta e não vencido
+  private LogRequest openRequest(UUID routeRequestId, UUID ticketRequestId, long ticketUserId, Instant now) {
     // Ticket de outro pedido: nem diz se este existe
     if (!routeRequestId.equals(ticketRequestId))
       throw new RequestRefusedException(HttpStatus.FORBIDDEN, "The ticket is for another request");
 
-    Instant now = clock.instant();
     LogRequest request = requests.findById(routeRequestId)
         .orElseThrow(() -> new RequestRefusedException(HttpStatus.NOT_FOUND, "Unknown request"));
     if (request.getUserId() != ticketUserId)
@@ -80,16 +106,16 @@ public class UploadService {
     if (!request.getExpiresAt().isAfter(now))
       throw new RequestRefusedException(HttpStatus.GONE, "The request has expired");
 
-    validate(request, incoming);
+    return request;
+  }
 
-    // Arquivo vazio não tem o que guardar: é aceito (um dia sem log não pode derrubar o envio dos outros) e não é gravado
-    List<RequestFile> stored = store(request, incoming.stream().filter(f -> f.size() > 0).toList(), now.truncatedTo(ChronoUnit.MILLIS));
-
-    // Gravar até 155 MB leva segundos: a conclusão usa a hora de agora, não a do começo. Um pedido que venceu durante o envio não conclui
+  // Conclui o pedido com o que foi gravado (nada, no caso de "sem logs"). Gravar até 155 MB leva segundos: a conclusão usa a hora de
+  // agora, não a do começo. Um pedido que venceu durante o envio não conclui
+  private LogRequest conclude(LogRequest request, List<RequestFile> stored, AuditEntry.Action action) {
     Instant concludedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
     boolean concluded;
     try {
-      concluded = Boolean.TRUE.equals(tx.execute(status -> conclude(request, stored, concludedAt)));
+      concluded = Boolean.TRUE.equals(tx.execute(status -> conclude(request, stored, concludedAt, action)));
     } catch (RuntimeException e) {
       // Pode ter dado commit e só a confirmação se perdeu: apagar agora destruiria arquivos de um pedido concluído, e o cliente que
       // repetisse receberia 409. Só apaga se o banco confirma que não há linha deles; se nem isso dá para saber, deixa:
@@ -121,8 +147,10 @@ public class UploadService {
   // null = não deu para saber (a consulta também falhou)
   private Boolean commitState(UUID requestId, List<RequestFile> stored) {
     try {
-      // Sem arquivos não há linha para procurar: o que diz se o commit aconteceu é o pedido estar concluído (se foi outro envio
-      // que concluiu, o resultado para este, que não tinha nada a guardar, é o mesmo)
+      // "Sem logs" não tem linha de arquivo para procurar: o que diz se o commit aconteceu é o pedido estar concluído. Se foi OUTRA
+      // resposta que concluiu (um envio com arquivos, por exemplo), esta recebe 201 sem ter concluído nada, e o corpo traz o pedido como
+      // ele ficou (fileCount > 0). É inofensivo: esta resposta não tinha dados a perder. Comparar o instante de conclusão com o desta
+      // resposta evitaria isso, mas depende da precisão de microssegundos do banco
       if (stored.isEmpty())
         return requests.findById(requestId).map(r -> r.getStatus() == LogRequest.Status.COMPLETED).orElse(false);
 
@@ -132,12 +160,12 @@ public class UploadService {
     }
   }
 
-  private boolean conclude(LogRequest request, List<RequestFile> stored, Instant now) {
+  private boolean conclude(LogRequest request, List<RequestFile> stored, Instant now, AuditEntry.Action action) {
     if (requests.complete(request.getId(), stored.size(), now) == 0)
       return false;
 
     files.saveAll(stored);
-    audit.save(new AuditEntry(now, request.getUserId(), AuditEntry.Action.FILES_RECEIVED, request.getId(), request.getUserId()));
+    audit.save(new AuditEntry(now, request.getUserId(), action, request.getId(), request.getUserId()));
     return true;
   }
 

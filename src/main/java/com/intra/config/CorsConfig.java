@@ -10,12 +10,15 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-// CORS fechado por padrão. Só a rota de envio de arquivos é chamada pelo navegador do usuário (direto, com o ticket), então só ela
-// aceita as origens de CORS_ALLOWED_ORIGINS. As rotas do admin são chamadas por servidor (BFF) e não têm CORS
+// CORS fechado por padrão. Só as rotas de resposta (envio de arquivos e "sem logs") são chamadas pelo navegador do usuário (direto,
+// com o ticket), então só elas aceitam as origens de CORS_ALLOWED_ORIGINS. As rotas do admin são chamadas por servidor (BFF) e não
+// têm CORS
 @Configuration
 public class CorsConfig {
 
+  // Os dois nomes valem para as rotas de ticket: UPLOAD_PATH é o envio dos arquivos e NO_LOGS_PATH o aviso de que não há logs
   static final String UPLOAD_PATH = "/requests/*/files";
+  static final String NO_LOGS_PATH = "/requests/*/no-logs";
 
   @Bean
   public CorsConfigurationSource corsConfigurationSource(@Value("${cors.allowed-origins:}") String origins) {
@@ -31,6 +34,7 @@ public class CorsConfig {
       config.setAllowCredentials(false);
       config.setMaxAge(3600L);
       source.registerCorsConfiguration(UPLOAD_PATH, config);
+      source.registerCorsConfiguration(NO_LOGS_PATH, config);
     }
 
     return source;
