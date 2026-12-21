@@ -115,8 +115,8 @@ class UploadRaceTests extends IntraTestBase {
     MemoryStorage storage = new MemoryStorage();
     UploadService service = new UploadService(requests, files, audit, storage, Clock.systemUTC(), tx);
 
-    // Sem arquivos o B conclui antes; o A tinha gravado dois e tem que apagar os dois
-    storage.onFirstPut = () -> service.receive(request.getId(), request.getId(), 3L, List.of());
+    // O B responde "sem logs" e conclui antes; o A tinha gravado dois arquivos e tem que apagar os dois
+    storage.onFirstPut = () -> service.receiveNoLogs(request.getId(), request.getId(), 3L);
 
     assertThrows(RequestRefusedException.class, () -> service.receive(request.getId(), request.getId(), 3L,
         List.of(file(today.minusDays(2) + ".log", "a"), file(today.minusDays(1) + ".log", "b"))));
@@ -188,10 +188,10 @@ class UploadRaceTests extends IntraTestBase {
   }
 
   @Test
-  void anEmptyUploadWhoseCommitAckWasLostIsStillASuccess() {
+  void aNoLogsAnswerWhoseCommitAckWasLostIsStillASuccess() {
     UploadService service = new UploadService(requests, files, audit, new MemoryStorage(), Clock.systemUTC(), commitThenLoseTheAck());
 
-    LogRequest result = service.receive(request.getId(), request.getId(), 3L, List.of());
+    LogRequest result = service.receiveNoLogs(request.getId(), request.getId(), 3L);
 
     assertEquals(LogRequest.Status.COMPLETED, result.getStatus());
     assertEquals(0, result.getFileCount());
