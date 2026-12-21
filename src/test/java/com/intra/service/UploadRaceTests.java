@@ -52,6 +52,15 @@ class UploadRaceTests extends IntraTestBase {
     }
 
     @Override
+    public InputStream open(String key) throws IOException {
+      String text = content.get(key);
+      if (text == null)
+        throw new java.nio.file.NoSuchFileException(key);
+
+      return new java.io.ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Override
     public void delete(String key) {
       content.remove(key);
     }

@@ -58,6 +58,11 @@ public class LocalFileStorage implements FileStorage {
     }
   }
 
+  @Override
+  public InputStream open(String key) throws IOException {
+    return Files.newInputStream(resolve(key));
+  }
+
   // Uma limpeza concorrente pode apagar a pasta do pedido (vazia) entre criá-la e mover o arquivo para ela, e dois envios do mesmo
   // pedido ao mesmo tempo podem fazer isso um ao outro mais de uma vez: tenta algumas vezes. O que não é essa corrida falha de vez
   private static void move(Path file, Path target) throws IOException {

@@ -328,6 +328,11 @@ class RetentionTests extends IntraTestBase {
       }
 
       @Override
+      public java.io.InputStream open(String key) throws IOException {
+        throw new java.nio.file.NoSuchFileException(key);
+      }
+
+      @Override
       public void delete(String key) {
       }
 
@@ -399,6 +404,11 @@ class RetentionTests extends IntraTestBase {
     FileStorage failing = new FileStorage() {
       @Override
       public void put(String key, java.io.InputStream data) {
+      }
+
+      @Override
+      public java.io.InputStream open(String key) throws IOException {
+        throw new java.nio.file.NoSuchFileException(key);
       }
 
       @Override
