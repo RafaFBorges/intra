@@ -64,11 +64,12 @@ public class SecurityConfig {
   // Teto do intra.ticket-minutes da API
   static final Duration MAX_TICKET_LIFETIME = Duration.ofMinutes(60);
 
-  // As rotas de resposta do usuário (envio de arquivos e "sem logs") têm token próprio (o ticket, audiência intra-upload); as demais, o
+  // As rotas de resposta do usuário (envio de arquivos, "sem logs" e "erro de leitura") têm token próprio (o ticket, audiência intra-upload); as demais, o
   // token do Admin ou Suporte
   private static final RequestMatcher TICKET_ROUTES = new OrRequestMatcher(
       PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.UPLOAD_PATH),
-      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.NO_LOGS_PATH));
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.NO_LOGS_PATH),
+      PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, CorsConfig.READ_ERROR_PATH));
 
   @Bean
   public SecurityFilterChain filterChain(HttpSecurity http, @Qualifier("adminJwtDecoder") JwtDecoder adminDecoder,

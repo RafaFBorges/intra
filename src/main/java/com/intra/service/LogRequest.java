@@ -21,6 +21,14 @@ public class LogRequest {
     COMPLETED
   }
 
+  // Por que o navegador do usuário não conseguiu ler os logs. Lista fechada: o cliente não manda texto livre
+  public enum ReadError {
+    // O navegador não tem OPFS ou Web Locks
+    UNSUPPORTED,
+    // Qualquer falha ao listar ou ler os arquivos
+    READ_FAILED
+  }
+
   @Id
   private UUID id;
 
@@ -51,6 +59,13 @@ public class LogRequest {
 
   @Column(name = "completed_at")
   private Instant completedAt;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "read_error_code")
+  private ReadError readErrorCode;
+
+  @Column(name = "read_error_at")
+  private Instant readErrorAt;
 
   @Column(name = "api_notified_at")
   private Instant apiNotifiedAt;
@@ -117,6 +132,14 @@ public class LogRequest {
 
   public Instant getCompletedAt() {
     return completedAt;
+  }
+
+  public ReadError getReadErrorCode() {
+    return readErrorCode;
+  }
+
+  public Instant getReadErrorAt() {
+    return readErrorAt;
   }
 
   public Instant getApiNotifiedAt() {
