@@ -20,8 +20,10 @@ import org.springframework.web.multipart.MultipartFile;
 import com.intra.config.SecurityConfig;
 import com.intra.dto.LogRequestCreateDTO;
 import com.intra.dto.LogRequestResponseDTO;
+import com.intra.dto.ReadErrorDTO;
 import com.intra.persistence.LogRequestPersistence;
 import com.intra.service.IncomingFile;
+import com.intra.service.InvalidRequestException;
 import com.intra.service.LogRequestService;
 import com.intra.service.UploadService;
 
@@ -66,6 +68,21 @@ public class LogRequests {
         Long.parseLong(token.getSubject()));
 
     return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(LogRequestResponseDTO.of(request));
+  }
+
+  // "Não consegui ler os logs" (navegador sem OPFS, falha de leitura): não conclui o pedido, só deixa o motivo (um código da lista fechada
+  // ReadError) para o suporte ver. O pedido continua aceitando a resposta de verdade. 204 sem corpo; código ausente ou desconhecido é 400
+  @PostMapping(path = "/{id}/read-error", consumes = MediaType.APPLICATION_JSON_VALUE)
+  public ResponseEntity<Void> readError(@PathVariable UUID id, @RequestBody ReadErrorDTO dto, JwtAuthenticationToken auth) {
+    // Corpo ausente ou inválido já é 400 (HttpMessageNotReadable); aqui só o código ausente ({} ou null)
+    if (dto.code() == null)
+      throw new InvalidRequestException("Missing read error code");
+
+    var token = auth.getToken();
+    uploads.receiveReadError(id, UUID.fromString(token.getClaimAsString(SecurityConfig.CLAIM_REQUEST_ID)),
+        Long.parseLong(token.getSubject()), dto.code());
+
+    return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
   }
 
   // Admin e Suporte pedem os logs de um usuário num período. Quem pede vem do token (sub), nunca do corpo

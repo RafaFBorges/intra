@@ -17,11 +17,19 @@ public interface LogRequestPersistence extends JpaRepository<LogRequest, UUID> {
   // Os mais recentes primeiro; o teto evita devolver o histórico inteiro
   List<LogRequest> findTop100ByOrderByCreatedAtDesc();
 
-  // Conclui o pedido só se ele ainda está pendente e não venceu: de dois envios ao mesmo tempo, só um conclui (devolve 1; o outro, 0)
+  // Conclui o pedido só se ele ainda está pendente e não venceu: de dois envios ao mesmo tempo, só um conclui (devolve 1; o outro, 0).
+  // O aviso de erro de leitura some: o pedido foi respondido de verdade
   @Modifying(clearAutomatically = true, flushAutomatically = true)
-  @Query("update LogRequest r set r.status = com.intra.service.LogRequest.Status.COMPLETED, r.fileCount = :fileCount, r.completedAt = :now "
-      + "where r.id = :id and r.status = com.intra.service.LogRequest.Status.PENDING and r.expiresAt > :now")
+  @Query("update LogRequest r set r.status = com.intra.service.LogRequest.Status.COMPLETED, r.fileCount = :fileCount, r.completedAt = :now, "
+      + "r.readErrorCode = null, r.readErrorAt = null where r.id = :id and r.status = com.intra.service.LogRequest.Status.PENDING and r.expiresAt > :now")
   int complete(UUID id, int fileCount, Instant now);
+
+  // Guarda o último erro de leitura avisado pelo navegador, só enquanto o pedido está pendente e não venceu (devolve 0 se não está)
+  @Transactional
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query("update LogRequest r set r.readErrorCode = :code, r.readErrorAt = :now "
+      + "where r.id = :id and r.status = com.intra.service.LogRequest.Status.PENDING and r.expiresAt > :now")
+  int reportReadError(UUID id, LogRequest.ReadError code, Instant now);
 
   // Já chegou algum arquivo a este banco? (os pedidos concluídos ficam no histórico depois da purga dos arquivos)
   boolean existsByStatusAndFileCountGreaterThan(LogRequest.Status status, int fileCount);

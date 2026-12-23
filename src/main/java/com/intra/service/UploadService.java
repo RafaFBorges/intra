@@ -87,6 +87,19 @@ public class UploadService {
     return conclude(request, List.of(), AuditEntry.Action.NO_LOGS);
   }
 
+  // "Não consegui ler os logs": NÃO responde ao pedido (ele continua pendente e aceita a resposta de verdade depois). Guarda só o código e
+  // a hora, sobrescrevendo o aviso anterior, para o suporte saber por que o pedido não anda. Sem auditoria: o cliente pode repetir o aviso
+  // a cada checagem e isso encheria a tabela; o último estado fica no próprio pedido. Mesmas regras de ticket, vencimento e resposta única
+  public void receiveReadError(UUID routeRequestId, UUID ticketRequestId, long ticketUserId, LogRequest.ReadError code) {
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+    LogRequest request = openRequest(routeRequestId, ticketRequestId, ticketUserId, now);
+
+    // 0 linhas: o pedido foi respondido entre a leitura e a gravação. O vencimento não entra: leitura e gravação usam o mesmo "now" e
+    // expiresAt não muda (diferente do conclude, onde o "now" é recalculado depois de gravar os arquivos)
+    if (requests.reportReadError(request.getId(), code, now) == 0)
+      throw new RequestRefusedException(HttpStatus.CONFLICT, "The request was concluded by another upload");
+  }
+
   // O pedido que o ticket autoriza a responder agora: do ticket, do usuário certo, ainda sem resposta e não vencido
   private LogRequest openRequest(UUID routeRequestId, UUID ticketRequestId, long ticketUserId, Instant now) {
     // Ticket de outro pedido: nem diz se este existe
